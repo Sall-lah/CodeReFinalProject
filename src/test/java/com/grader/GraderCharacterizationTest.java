@@ -1,5 +1,6 @@
 package com.grader;
 
+import com.grader.model.Submission;
 import org.junit.jupiter.api.Test;
 import java.util.Arrays;
 import java.util.Collections;

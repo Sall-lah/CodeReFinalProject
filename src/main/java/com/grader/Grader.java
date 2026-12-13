@@ -2,15 +2,12 @@ package com.grader;
 
 // Grader - legacy quiz/exam scoring.  javac Grader.java && java Grader
 import com.grader.grading.GradeScale;
+import com.grader.model.Submission;
 import java.util.*;
 
 class Question {
     String type; String prompt; String answer; int points;
     Question(String type, String prompt, String answer, int points){ this.type=type; this.prompt=prompt; this.answer=answer; this.points=points; }
-}
-class Submission {
-    String student; List<String> responses;
-    Submission(String student, List<String> responses){ this.student=student; this.responses=responses; }
 }
 public class Grader {
     List<Question> questions = new ArrayList<>();
@@ -19,7 +16,7 @@ public class Grader {
         int total = 0;
         for (int i = 0; i < questions.size(); i++) {
             Question q = questions.get(i);
-            String resp = i < sub.responses.size() ? sub.responses.get(i) : "";
+            String resp = sub.responseAt(i);
             if (q.type.equals("mc")) { if (resp.equalsIgnoreCase(q.answer)) total += q.points; }
             else if (q.type.equals("tf")) { if (resp.equalsIgnoreCase(q.answer)) total += q.points; }
             else if (q.type.equals("short")) { if (resp.trim().equalsIgnoreCase(q.answer.trim())) total += q.points; }
@@ -42,7 +39,7 @@ public class Grader {
         int s = score(sub); int max = maxScore();
         double pct = max == 0 ? 0 : (s * 100.0 / max);
         String grade = gradeScale.letterGrade(pct);
-        return sub.student + ": " + s + "/" + max + " (" + pct + "%) -> " + grade;
+        return sub.getStudent() + ": " + s + "/" + max + " (" + pct + "%) -> " + grade;
     }
     public static void main(String[] a) {
         Grader g = new Grader();
