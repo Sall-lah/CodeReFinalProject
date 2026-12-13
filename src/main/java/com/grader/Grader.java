@@ -1,6 +1,7 @@
 package com.grader;
 
 // Grader - legacy quiz/exam scoring.  javac Grader.java && java Grader
+import com.grader.grading.GradeScale;
 import java.util.*;
 
 class Question {
@@ -35,14 +36,12 @@ public class Grader {
         for (Question q : questions) max += q.points;
         return max;
     }
+    private final GradeScale gradeScale = new GradeScale();
+
     String report(Submission sub) {
         int s = score(sub); int max = maxScore();
         double pct = max == 0 ? 0 : (s * 100.0 / max);
-        String grade;
-        if (pct >= 85) grade = "A";
-        else if (pct >= 70) grade = "B";
-        else if (pct >= 60) grade = "C";
-        else grade = "F";
+        String grade = gradeScale.letterGrade(pct);
         return sub.student + ": " + s + "/" + max + " (" + pct + "%) -> " + grade;
     }
     public static void main(String[] a) {
