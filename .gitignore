@@ -1,5 +1,8 @@
-# Maven build output
-target/
+# Compiled Java bytecode
+*.class
+
+# Lecture slides archive (local reference only)
+26. Final Project Showcase-20261211100530/
 
 # IDE & OS files
 .idea/
