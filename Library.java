@@ -63,6 +63,10 @@ public class Library {
         for (Member m : members) System.out.println(m.name + " holds " + m.borrowed.size() + ", fines " + m.finesPaid);
     }
     public static void main(String[] a) {
+        if (a.length > 0 && "--test".equals(a[0])) {
+            runAllTests();
+            return;
+        }
         Library lib = new Library();
         lib.books.add(new Book("Refactoring", "111", "Fowler", 2018, 2));
         lib.books.add(new Book("Clean Code", "222", "Martin", 2008, 1));
@@ -73,5 +77,202 @@ public class Library {
         lib.returnBook("Ana", "111");
         lib.report();
         System.out.println("Estimate staff 5 late: " + lib.estimateFine("staff", 5));
+    }
+
+    // ==================== CHARACTERIZATION TEST SUITE (Pure Java assert) ====================
+
+    /**
+     * Verifies that a student borrow applies the 14-day period, decrements available copies,
+     * and records both the member's borrowed ISBN and the active loan.
+     */
+    static void testStudentBorrowWithinLimit() {
+        Library lib = new Library();
+        lib.books.add(new Book("Refactoring", "111", "Fowler", 2018, 2));
+        lib.members.add(new Member("Ana", "student", "ana@mail.com"));
+        lib.today = 5;
+
+        lib.borrow("Ana", "111");
+
+        assert lib.findBook("111").available == 1 : "Expected 1 copy left, but got " + lib.findBook("111").available;
+        assert lib.findMember("Ana").borrowed.size() == 1 : "Expected 1 borrowed book, but got " + lib.findMember("Ana").borrowed.size();
+        assert lib.loans.size() == 1 : "Expected 1 loan, but got " + lib.loans.size();
+        assert lib.loans.get(0).dueDay == 19 : "Expected dueDay 19, but got " + lib.loans.get(0).dueDay;
+    }
+
+    /**
+     * Verifies that staff members receive a 30-day loan period and can exceed the student limit of 5.
+     */
+    static void testStaffBorrowWithinLimit() {
+        Library lib = new Library();
+        lib.members.add(new Member("Prof", "staff", "prof@mail.com"));
+        for (int i = 1; i <= 6; i++) {
+            String isbn = "ISBN-" + i;
+            lib.books.add(new Book("Book " + i, isbn, "Author", 2020, 1));
+            lib.borrow("Prof", isbn);
+        }
+
+        assert lib.findMember("Prof").borrowed.size() == 6 : "Expected 6 borrowed books, but got " + lib.findMember("Prof").borrowed.size();
+        assert lib.loans.get(0).dueDay == 30 : "Expected dueDay 30, but got " + lib.loans.get(0).dueDay;
+    }
+
+    /**
+     * Verifies that non-student/non-staff members follow the guest rule: 7-day period and max 2 loans.
+     */
+    static void testGuestBorrowLimitAndPeriod() {
+        Library lib = new Library();
+        lib.books.add(new Book("B1", "1", "A", 2020, 1));
+        lib.books.add(new Book("B2", "2", "A", 2020, 1));
+        lib.books.add(new Book("B3", "3", "A", 2020, 1));
+        lib.members.add(new Member("Guest", "guest", "g@mail.com"));
+
+        lib.borrow("Guest", "1");
+        lib.borrow("Guest", "2");
+        lib.borrow("Guest", "3");
+
+        assert lib.findMember("Guest").borrowed.size() == 2 : "Expected limit 2, but got " + lib.findMember("Guest").borrowed.size();
+        assert lib.findBook("3").available == 1 : "Expected B3 still available, but got " + lib.findBook("3").available;
+        assert lib.loans.get(0).dueDay == 7 : "Expected dueDay 7, but got " + lib.loans.get(0).dueDay;
+    }
+
+    /**
+     * Verifies that unavailable books and unknown ISBNs cannot be borrowed.
+     */
+    static void testBorrowUnavailableOrUnknownBook() {
+        Library lib = new Library();
+        lib.books.add(new Book("Rare", "999", "Author", 2010, 1));
+        lib.members.add(new Member("Ana", "student", "ana@mail.com"));
+        lib.members.add(new Member("Bob", "student", "bob@mail.com"));
+
+        lib.borrow("Ana", "999");
+        lib.borrow("Bob", "999");
+        lib.borrow("Bob", "UNKNOWN");
+
+        assert lib.findBook("999").available == 0 : "Expected 0 available, but got " + lib.findBook("999").available;
+        assert lib.findMember("Bob").borrowed.isEmpty() : "Expected Bob to hold 0 books, but got " + lib.findMember("Bob").borrowed.size();
+        assert lib.loans.size() == 1 : "Expected only 1 loan created, but got " + lib.loans.size();
+    }
+
+    /**
+     * Verifies that returning early or exactly on the due day charges zero fine and restores stock.
+     */
+    static void testReturnOnTimeAndEarlyHasZeroFine() {
+        Library lib = new Library();
+        lib.books.add(new Book("Refactoring", "111", "Fowler", 2018, 1));
+        lib.books.add(new Book("Clean Code", "222", "Martin", 2008, 1));
+        lib.members.add(new Member("Ana", "student", "ana@mail.com"));
+
+        lib.borrow("Ana", "111");
+        lib.borrow("Ana", "222");
+
+        lib.today = 10;
+        double earlyFine = lib.returnBook("Ana", "111");
+        lib.today = 14;
+        double exactFine = lib.returnBook("Ana", "222");
+
+        assert earlyFine == 0.0 : "Expected 0.0 early fine, but got " + earlyFine;
+        assert exactFine == 0.0 : "Expected 0.0 on-time fine, but got " + exactFine;
+        assert lib.findBook("111").available == 1 : "Expected copy restored, but got " + lib.findBook("111").available;
+        assert lib.findMember("Ana").borrowed.isEmpty() : "Expected no borrowed books, but got " + lib.findMember("Ana").borrowed.size();
+        assert lib.findMember("Ana").finesPaid == 0 : "Expected 0 finesPaid, but got " + lib.findMember("Ana").finesPaid;
+    }
+
+    /**
+     * Verifies late fine rates for student (1000/day), staff (500/day), and guest (2000/day).
+     */
+    static void testReturnLateStudentStaffAndGuestFines() {
+        Library lib = new Library();
+        lib.books.add(new Book("B1", "1", "A", 2020, 3));
+        lib.members.add(new Member("Stu", "student", "s@mail.com"));
+        lib.members.add(new Member("Stf", "staff", "t@mail.com"));
+        lib.members.add(new Member("Gst", "guest", "g@mail.com"));
+
+        lib.borrow("Stu", "1"); // due day 14
+        lib.borrow("Stf", "1"); // due day 30
+        lib.borrow("Gst", "1"); // due day 7
+
+        lib.today = 34; // Stu 20 late, Stf 4 late, Gst 27 late
+        double stuFine = lib.returnBook("Stu", "1");
+        double stfFine = lib.returnBook("Stf", "1");
+        double gstFine = lib.returnBook("Gst", "1");
+
+        assert stuFine == 20000.0 : "Expected 20000.0 student fine, but got " + stuFine;
+        assert stfFine == 2000.0 : "Expected 2000.0 staff fine, but got " + stfFine;
+        assert gstFine == 54000.0 : "Expected 54000.0 guest fine, but got " + gstFine;
+        assert lib.findMember("Stu").finesPaid == 20000 : "Expected finesPaid 20000, but got " + lib.findMember("Stu").finesPaid;
+        assert lib.findMember("Stf").finesPaid == 2000 : "Expected finesPaid 2000, but got " + lib.findMember("Stf").finesPaid;
+        assert lib.findMember("Gst").finesPaid == 54000 : "Expected finesPaid 54000, but got " + lib.findMember("Gst").finesPaid;
+    }
+
+    /**
+     * Verifies that returning a book with no matching active loan returns 0 without mutating stock.
+     */
+    static void testReturnWithNoActiveLoanReturnsZero() {
+        Library lib = new Library();
+        lib.books.add(new Book("Refactoring", "111", "Fowler", 2018, 1));
+        lib.members.add(new Member("Ana", "student", "ana@mail.com"));
+
+        double fineNoLoan = lib.returnBook("Ana", "111");
+        assert fineNoLoan == 0.0 : "Expected 0.0, but got " + fineNoLoan;
+
+        lib.borrow("Ana", "111");
+        lib.returnBook("Ana", "111");
+        double fineDuplicateReturn = lib.returnBook("Ana", "111");
+        assert fineDuplicateReturn == 0.0 : "Expected 0.0 on second return, but got " + fineDuplicateReturn;
+        assert lib.findBook("111").available == 1 : "Expected available 1, but got " + lib.findBook("111").available;
+    }
+
+    /**
+     * Verifies fine estimates match per-member-type daily rates across all types.
+     */
+    static void testEstimateFineByMemberType() {
+        Library lib = new Library();
+        assert lib.estimateFine("student", 3) == 3000.0 : "Expected 3000.0, but got " + lib.estimateFine("student", 3);
+        assert lib.estimateFine("staff", 5) == 2500.0 : "Expected 2500.0, but got " + lib.estimateFine("staff", 5);
+        assert lib.estimateFine("guest", 2) == 4000.0 : "Expected 4000.0, but got " + lib.estimateFine("guest", 2);
+        assert lib.estimateFine("student", 0) == 0.0 : "Expected 0.0, but got " + lib.estimateFine("student", 0);
+    }
+
+    /**
+     * Pins the exact legacy main() workflow end-to-end so refactoring cannot alter observable results.
+     */
+    static void testLegacyMainScenarioEndToEnd() {
+        Library lib = new Library();
+        lib.books.add(new Book("Refactoring", "111", "Fowler", 2018, 2));
+        lib.books.add(new Book("Clean Code", "222", "Martin", 2008, 1));
+        lib.members.add(new Member("Ana", "student", "ana@mail.com"));
+
+        lib.borrow("Ana", "111");
+        lib.borrow("Ana", "222");
+        lib.today = 20;
+        double fine = lib.returnBook("Ana", "111");
+
+        assert fine == 6000.0 : "Expected 6000.0, but got " + fine;
+        assert lib.findMember("Ana").borrowed.size() == 1 : "Expected 1 held book, but got " + lib.findMember("Ana").borrowed.size();
+        assert lib.findMember("Ana").finesPaid == 6000 : "Expected 6000 finesPaid, but got " + lib.findMember("Ana").finesPaid;
+        assert lib.findBook("111").available == 2 : "Expected 2 copies of 111, but got " + lib.findBook("111").available;
+        assert lib.findBook("222").available == 0 : "Expected 0 copies of 222, but got " + lib.findBook("222").available;
+    }
+
+    /**
+     * Runs all pure-Java assert tests. Requires JVM assertions enabled via {@code java -ea Library --test}
+     * so failed assertions halt execution rather than silently passing.
+     */
+    static void runAllTests() {
+        boolean assertionsEnabled = false;
+        assert assertionsEnabled = true;
+        if (!assertionsEnabled) {
+            throw new IllegalStateException("Assertions are disabled. Run with: java -ea Library --test");
+        }
+        int passed = 0;
+        testStudentBorrowWithinLimit(); passed++;
+        testStaffBorrowWithinLimit(); passed++;
+        testGuestBorrowLimitAndPeriod(); passed++;
+        testBorrowUnavailableOrUnknownBook(); passed++;
+        testReturnOnTimeAndEarlyHasZeroFine(); passed++;
+        testReturnLateStudentStaffAndGuestFines(); passed++;
+        testReturnWithNoActiveLoanReturnsZero(); passed++;
+        testEstimateFineByMemberType(); passed++;
+        testLegacyMainScenarioEndToEnd(); passed++;
+        System.out.println("ALL " + passed + " TESTS PASSED!");
     }
 }
