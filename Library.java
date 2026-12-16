@@ -37,6 +37,10 @@ public class Library {
         loans.add(new Loan(isbn, m.name, today + period));
         System.out.println(m.name + " borrowed " + b.title + ", due day " + (today + period));
     }
+    /**
+     * Processes a book return, restores inventory, and delegates fine computation to
+     * {@link #estimateFine(String, int)} so daily rates live in a single source of truth.
+     */
     double returnBook(String memberName, String isbn) {
         Member m = findMember(memberName);
         Loan loan = null;
@@ -45,14 +49,15 @@ public class Library {
         loan.returned = true;
         Book b = findBook(isbn); b.available++; m.borrowed.remove(isbn);
         int daysLate = today - loan.dueDay; if (daysLate < 0) daysLate = 0;
-        double fine;
-        if (m.type.equals("student")) fine = daysLate * 1000;
-        else if (m.type.equals("staff")) fine = daysLate * 500;
-        else fine = daysLate * 2000;
+        double fine = estimateFine(m.type, daysLate);
         m.finesPaid += (int) fine;
         System.out.println(m.name + " returned " + b.title + ", " + daysLate + " late, fine " + fine);
         return fine;
     }
+
+    /**
+     * Calculates the overdue fine for a given member type and number of late days.
+     */
     double estimateFine(String memberType, int daysLate) {
         if (memberType.equals("student")) return daysLate * 1000;
         else if (memberType.equals("staff")) return daysLate * 500;
