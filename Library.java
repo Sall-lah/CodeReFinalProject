@@ -1,16 +1,128 @@
 // Library - legacy loan + fine system.  javac Library.java && java Library
 import java.util.*;
 
+/**
+ * Represents a catalog book and protects its copy-availability invariant so
+ * callers cannot directly corrupt inventory counts.
+ */
 class Book {
-    String title; String isbn; String author; int year; int copies; int available;
-    Book(String title, String isbn, String author, int year, int copies){
-        this.title=title; this.isbn=isbn; this.author=author; this.year=year; this.copies=copies; this.available=copies;
+    private final String title;
+    private final String isbn;
+    private final String author;
+    private final int year;
+    private final int copies;
+    private int available;
+
+    /**
+     * Creates a book with all copies initially available on the shelf.
+     */
+    Book(String title, String isbn, String author, int year, int copies) {
+        this.title = title;
+        this.isbn = isbn;
+        this.author = author;
+        this.year = year;
+        this.copies = copies;
+        this.available = copies;
+    }
+
+    /** Returns the book title for user-facing messages and reports. */
+    String getTitle() { return title; }
+
+    /** Returns the ISBN identifier. */
+    String getIsbn() { return isbn; }
+
+    /** Returns the book author. */
+    String getAuthor() { return author; }
+
+    /** Returns the publication year. */
+    int getYear() { return year; }
+
+    /** Returns total owned copies. */
+    int getCopies() { return copies; }
+
+    /** Returns the number of copies currently on the shelf. */
+    int getAvailable() { return available; }
+
+    /** Returns true when this book matches the given ISBN. */
+    boolean matchesIsbn(String candidateIsbn) {
+        return isbn.equals(candidateIsbn);
+    }
+
+    /** Returns true when at least one copy can be checked out. */
+    boolean isAvailable() {
+        return available > 0;
+    }
+
+    /** Decrements available stock when a copy is loaned out. */
+    void checkoutCopy() {
+        available--;
+    }
+
+    /** Restores available stock when a copy is returned. */
+    void returnCopy() {
+        available++;
     }
 }
+
+/**
+ * Represents a library member and encapsulates borrowed ISBNs and accumulated fines
+ * so {@link Library} does not reach directly into member internals.
+ */
 class Member {
-    String name; String type; String email; int finesPaid;
-    List<String> borrowed = new ArrayList<>();
-    Member(String name, String type, String email){ this.name=name; this.type=type; this.email=email; }
+    private final String name;
+    private final String type;
+    private final String email;
+    private int finesPaid;
+    private final List<String> borrowed = new ArrayList<>();
+
+    /**
+     * Creates a library member with zero fines and no active borrows.
+     */
+    Member(String name, String type, String email) {
+        this.name = name;
+        this.type = type;
+        this.email = email;
+    }
+
+    /** Returns the member's unique display name. */
+    String getName() { return name; }
+
+    /** Returns the raw member type string. */
+    String getType() { return type; }
+
+    /** Returns the member's email address. */
+    String getEmail() { return email; }
+
+    /** Returns total fines paid so far. */
+    int getFinesPaid() { return finesPaid; }
+
+    /** Returns the count of books currently held by this member. */
+    int borrowedCount() { return borrowed.size(); }
+
+    /** Returns true when this member matches the given name. */
+    boolean matchesName(String candidateName) {
+        return name.equals(candidateName);
+    }
+
+    /** Returns true when the member has already reached or exceeded {@code limit}. */
+    boolean hasReachedLimit(int limit) {
+        return borrowed.size() >= limit;
+    }
+
+    /** Records a newly borrowed ISBN on this member's account. */
+    void recordBorrow(String isbn) {
+        borrowed.add(isbn);
+    }
+
+    /** Removes a returned ISBN from this member's active borrows. */
+    void recordReturn(String isbn) {
+        borrowed.remove(isbn);
+    }
+
+    /** Accumulates a paid fine onto the member's running total. */
+    void recordFine(double fine) {
+        finesPaid += (int) fine;
+    }
 }
 /**
  * Immutable value object representing a discrete library calendar day.
@@ -57,15 +169,58 @@ final class LibraryDay {
     }
 }
 
+/**
+ * Represents a single checkout record and owns its return state and overdue computation
+ * rather than exposing mutable fields to {@link Library}.
+ */
 class Loan {
-    String isbn; String member; LibraryDay dueDate; boolean returned;
-    Loan(String isbn, String member, LibraryDay dueDate){ this.isbn=isbn; this.member=member; this.dueDate=dueDate; }
+    private final String isbn;
+    private final String memberName;
+    private LibraryDay dueDate;
+    private boolean returned;
+
+    /**
+     * Opens an active loan for {@code memberName} on {@code isbn} due on {@code dueDate}.
+     */
+    Loan(String isbn, String memberName, LibraryDay dueDate) {
+        this.isbn = isbn;
+        this.memberName = memberName;
+        this.dueDate = dueDate;
+    }
+
+    /** Returns the due date for this loan. */
+    LibraryDay getDueDate() { return dueDate; }
+
+    /** Returns true when this loan is still active for the given member and ISBN. */
+    boolean isActiveFor(String candidateMember, String candidateIsbn) {
+        return !returned && isbn.equals(candidateIsbn) && memberName.equals(candidateMember);
+    }
+
+    /** Marks the loan as closed once the book is returned. */
+    void markReturned() {
+        this.returned = true;
+    }
+
+    /** Computes how many days late this loan is on {@code returnDay}. */
+    int daysLateOn(LibraryDay returnDay) {
+        return returnDay.daysLateAfter(dueDate);
+    }
 }
+
 public class Library {
-    List<Book> books = new ArrayList<>();
-    List<Member> members = new ArrayList<>();
-    List<Loan> loans = new ArrayList<>();
-    LibraryDay currentDay = new LibraryDay(0);
+    private final List<Book> books = new ArrayList<>();
+    private final List<Member> members = new ArrayList<>();
+    private final List<Loan> loans = new ArrayList<>();
+    private LibraryDay currentDay = new LibraryDay(0);
+
+    /** Adds a book to the library catalog. */
+    void addBook(Book book) { books.add(book); }
+
+    /** Registers a member with the library. */
+    void registerMember(Member member) { members.add(member); }
+
+    /** Returns an unmodifiable view of recorded loans for inspection and testing. */
+    List<Loan> getLoans() { return Collections.unmodifiableList(loans); }
 
     /**
      * Advances the library clock to the given day number.
@@ -73,38 +228,68 @@ public class Library {
     void advanceToDay(int dayNumber) {
         this.currentDay = new LibraryDay(dayNumber);
     }
-    Book findBook(String isbn){ for (Book b : books) if (b.isbn.equals(isbn)) return b; return null; }
-    Member findMember(String name){ for (Member m : members) if (m.name.equals(name)) return m; return null; }
 
+    /** Finds a catalog book by ISBN, or returns null if absent. */
+    Book findBook(String isbn) {
+        for (Book b : books) if (b.matchesIsbn(isbn)) return b;
+        return null;
+    }
+
+    /** Finds a registered member by name, or returns null if absent. */
+    Member findMember(String name) {
+        for (Member m : members) if (m.matchesName(name)) return m;
+        return null;
+    }
+
+    /**
+     * Finds the latest active loan matching {@code memberName} and {@code isbn}.
+     * Extracted from {@link #returnBook(String, String)} to reduce nesting and reuse in future workflows.
+     */
+    Loan findActiveLoan(String memberName, String isbn) {
+        Loan matched = null;
+        for (Loan loan : loans) {
+            if (loan.isActiveFor(memberName, isbn)) {
+                matched = loan;
+            }
+        }
+        return matched;
+    }
+
+    /**
+     * Checks out a book to a member when within borrow limits and stock is available.
+     */
     void borrow(String memberName, String isbn) {
         Member m = findMember(memberName);
         int limit; int period;
-        if (m.type.equals("student")) { limit = 5; period = 14; }
-        else if (m.type.equals("staff")) { limit = 20; period = 30; }
+        if (m.getType().equals("student")) { limit = 5; period = 14; }
+        else if (m.getType().equals("staff")) { limit = 20; period = 30; }
         else { limit = 2; period = 7; }
-        if (m.borrowed.size() >= limit) { System.out.println(m.name + " hit limit " + limit); return; }
+        if (m.hasReachedLimit(limit)) { System.out.println(m.getName() + " hit limit " + limit); return; }
         Book b = findBook(isbn);
-        if (b == null || b.available <= 0) { System.out.println("Unavailable: " + isbn); return; }
-        b.available--; m.borrowed.add(isbn);
+        if (b == null || !b.isAvailable()) { System.out.println("Unavailable: " + isbn); return; }
+        b.checkoutCopy();
+        m.recordBorrow(isbn);
         LibraryDay dueDate = currentDay.plusDays(period);
-        loans.add(new Loan(isbn, m.name, dueDate));
-        System.out.println(m.name + " borrowed " + b.title + ", due day " + dueDate.dayNumber());
+        loans.add(new Loan(isbn, m.getName(), dueDate));
+        System.out.println(m.getName() + " borrowed " + b.getTitle() + ", due day " + dueDate.dayNumber());
     }
+
     /**
      * Processes a book return, restores inventory, and delegates fine computation to
      * {@link #estimateFine(String, int)} so daily rates live in a single source of truth.
      */
     double returnBook(String memberName, String isbn) {
         Member m = findMember(memberName);
-        Loan loan = null;
-        for (Loan l : loans) if (l.isbn.equals(isbn) && l.member.equals(memberName) && !l.returned) loan = l;
+        Loan loan = findActiveLoan(memberName, isbn);
         if (loan == null) { System.out.println("No loan"); return 0; }
-        loan.returned = true;
-        Book b = findBook(isbn); b.available++; m.borrowed.remove(isbn);
-        int daysLate = currentDay.daysLateAfter(loan.dueDate);
-        double fine = estimateFine(m.type, daysLate);
-        m.finesPaid += (int) fine;
-        System.out.println(m.name + " returned " + b.title + ", " + daysLate + " late, fine " + fine);
+        loan.markReturned();
+        Book b = findBook(isbn);
+        b.returnCopy();
+        m.recordReturn(isbn);
+        int daysLate = loan.daysLateOn(currentDay);
+        double fine = estimateFine(m.getType(), daysLate);
+        m.recordFine(fine);
+        System.out.println(m.getName() + " returned " + b.getTitle() + ", " + daysLate + " late, fine " + fine);
         return fine;
     }
 
@@ -116,19 +301,26 @@ public class Library {
         else if (memberType.equals("staff")) return daysLate * 500;
         else return daysLate * 2000;
     }
+
+    /**
+     * Prints a summary report of each member's current holdings and accumulated fines.
+     */
     void report() {
         System.out.println("-- report day " + currentDay.dayNumber() + " --");
-        for (Member m : members) System.out.println(m.name + " holds " + m.borrowed.size() + ", fines " + m.finesPaid);
+        for (Member m : members) {
+            System.out.println(m.getName() + " holds " + m.borrowedCount() + ", fines " + m.getFinesPaid());
+        }
     }
+
     public static void main(String[] a) {
         if (a.length > 0 && "--test".equals(a[0])) {
             runAllTests();
             return;
         }
         Library lib = new Library();
-        lib.books.add(new Book("Refactoring", "111", "Fowler", 2018, 2));
-        lib.books.add(new Book("Clean Code", "222", "Martin", 2008, 1));
-        lib.members.add(new Member("Ana", "student", "ana@mail.com"));
+        lib.addBook(new Book("Refactoring", "111", "Fowler", 2018, 2));
+        lib.addBook(new Book("Clean Code", "222", "Martin", 2008, 1));
+        lib.registerMember(new Member("Ana", "student", "ana@mail.com"));
         lib.borrow("Ana", "111");
         lib.borrow("Ana", "222");
         lib.advanceToDay(20);
@@ -145,16 +337,16 @@ public class Library {
      */
     static void testStudentBorrowWithinLimit() {
         Library lib = new Library();
-        lib.books.add(new Book("Refactoring", "111", "Fowler", 2018, 2));
-        lib.members.add(new Member("Ana", "student", "ana@mail.com"));
+        lib.addBook(new Book("Refactoring", "111", "Fowler", 2018, 2));
+        lib.registerMember(new Member("Ana", "student", "ana@mail.com"));
         lib.advanceToDay(5);
 
         lib.borrow("Ana", "111");
 
-        assert lib.findBook("111").available == 1 : "Expected 1 copy left, but got " + lib.findBook("111").available;
-        assert lib.findMember("Ana").borrowed.size() == 1 : "Expected 1 borrowed book, but got " + lib.findMember("Ana").borrowed.size();
-        assert lib.loans.size() == 1 : "Expected 1 loan, but got " + lib.loans.size();
-        assert lib.loans.get(0).dueDate.dayNumber() == 19 : "Expected dueDay 19, but got " + lib.loans.get(0).dueDate.dayNumber();
+        assert lib.findBook("111").getAvailable() == 1 : "Expected 1 copy left, but got " + lib.findBook("111").getAvailable();
+        assert lib.findMember("Ana").borrowedCount() == 1 : "Expected 1 borrowed book, but got " + lib.findMember("Ana").borrowedCount();
+        assert lib.getLoans().size() == 1 : "Expected 1 loan, but got " + lib.getLoans().size();
+        assert lib.getLoans().get(0).getDueDate().dayNumber() == 19 : "Expected dueDay 19, but got " + lib.getLoans().get(0).getDueDate().dayNumber();
     }
 
     /**
@@ -162,15 +354,15 @@ public class Library {
      */
     static void testStaffBorrowWithinLimit() {
         Library lib = new Library();
-        lib.members.add(new Member("Prof", "staff", "prof@mail.com"));
+        lib.registerMember(new Member("Prof", "staff", "prof@mail.com"));
         for (int i = 1; i <= 6; i++) {
             String isbn = "ISBN-" + i;
-            lib.books.add(new Book("Book " + i, isbn, "Author", 2020, 1));
+            lib.addBook(new Book("Book " + i, isbn, "Author", 2020, 1));
             lib.borrow("Prof", isbn);
         }
 
-        assert lib.findMember("Prof").borrowed.size() == 6 : "Expected 6 borrowed books, but got " + lib.findMember("Prof").borrowed.size();
-        assert lib.loans.get(0).dueDate.dayNumber() == 30 : "Expected dueDay 30, but got " + lib.loans.get(0).dueDate.dayNumber();
+        assert lib.findMember("Prof").borrowedCount() == 6 : "Expected 6 borrowed books, but got " + lib.findMember("Prof").borrowedCount();
+        assert lib.getLoans().get(0).getDueDate().dayNumber() == 30 : "Expected dueDay 30, but got " + lib.getLoans().get(0).getDueDate().dayNumber();
     }
 
     /**
@@ -178,18 +370,18 @@ public class Library {
      */
     static void testGuestBorrowLimitAndPeriod() {
         Library lib = new Library();
-        lib.books.add(new Book("B1", "1", "A", 2020, 1));
-        lib.books.add(new Book("B2", "2", "A", 2020, 1));
-        lib.books.add(new Book("B3", "3", "A", 2020, 1));
-        lib.members.add(new Member("Guest", "guest", "g@mail.com"));
+        lib.addBook(new Book("B1", "1", "A", 2020, 1));
+        lib.addBook(new Book("B2", "2", "A", 2020, 1));
+        lib.addBook(new Book("B3", "3", "A", 2020, 1));
+        lib.registerMember(new Member("Guest", "guest", "g@mail.com"));
 
         lib.borrow("Guest", "1");
         lib.borrow("Guest", "2");
         lib.borrow("Guest", "3");
 
-        assert lib.findMember("Guest").borrowed.size() == 2 : "Expected limit 2, but got " + lib.findMember("Guest").borrowed.size();
-        assert lib.findBook("3").available == 1 : "Expected B3 still available, but got " + lib.findBook("3").available;
-        assert lib.loans.get(0).dueDate.dayNumber() == 7 : "Expected dueDay 7, but got " + lib.loans.get(0).dueDate.dayNumber();
+        assert lib.findMember("Guest").borrowedCount() == 2 : "Expected limit 2, but got " + lib.findMember("Guest").borrowedCount();
+        assert lib.findBook("3").getAvailable() == 1 : "Expected B3 still available, but got " + lib.findBook("3").getAvailable();
+        assert lib.getLoans().get(0).getDueDate().dayNumber() == 7 : "Expected dueDay 7, but got " + lib.getLoans().get(0).getDueDate().dayNumber();
     }
 
     /**
@@ -197,17 +389,17 @@ public class Library {
      */
     static void testBorrowUnavailableOrUnknownBook() {
         Library lib = new Library();
-        lib.books.add(new Book("Rare", "999", "Author", 2010, 1));
-        lib.members.add(new Member("Ana", "student", "ana@mail.com"));
-        lib.members.add(new Member("Bob", "student", "bob@mail.com"));
+        lib.addBook(new Book("Rare", "999", "Author", 2010, 1));
+        lib.registerMember(new Member("Ana", "student", "ana@mail.com"));
+        lib.registerMember(new Member("Bob", "student", "bob@mail.com"));
 
         lib.borrow("Ana", "999");
         lib.borrow("Bob", "999");
         lib.borrow("Bob", "UNKNOWN");
 
-        assert lib.findBook("999").available == 0 : "Expected 0 available, but got " + lib.findBook("999").available;
-        assert lib.findMember("Bob").borrowed.isEmpty() : "Expected Bob to hold 0 books, but got " + lib.findMember("Bob").borrowed.size();
-        assert lib.loans.size() == 1 : "Expected only 1 loan created, but got " + lib.loans.size();
+        assert lib.findBook("999").getAvailable() == 0 : "Expected 0 available, but got " + lib.findBook("999").getAvailable();
+        assert lib.findMember("Bob").borrowedCount() == 0 : "Expected Bob to hold 0 books, but got " + lib.findMember("Bob").borrowedCount();
+        assert lib.getLoans().size() == 1 : "Expected only 1 loan created, but got " + lib.getLoans().size();
     }
 
     /**
@@ -215,9 +407,9 @@ public class Library {
      */
     static void testReturnOnTimeAndEarlyHasZeroFine() {
         Library lib = new Library();
-        lib.books.add(new Book("Refactoring", "111", "Fowler", 2018, 1));
-        lib.books.add(new Book("Clean Code", "222", "Martin", 2008, 1));
-        lib.members.add(new Member("Ana", "student", "ana@mail.com"));
+        lib.addBook(new Book("Refactoring", "111", "Fowler", 2018, 1));
+        lib.addBook(new Book("Clean Code", "222", "Martin", 2008, 1));
+        lib.registerMember(new Member("Ana", "student", "ana@mail.com"));
 
         lib.borrow("Ana", "111");
         lib.borrow("Ana", "222");
@@ -229,9 +421,9 @@ public class Library {
 
         assert earlyFine == 0.0 : "Expected 0.0 early fine, but got " + earlyFine;
         assert exactFine == 0.0 : "Expected 0.0 on-time fine, but got " + exactFine;
-        assert lib.findBook("111").available == 1 : "Expected copy restored, but got " + lib.findBook("111").available;
-        assert lib.findMember("Ana").borrowed.isEmpty() : "Expected no borrowed books, but got " + lib.findMember("Ana").borrowed.size();
-        assert lib.findMember("Ana").finesPaid == 0 : "Expected 0 finesPaid, but got " + lib.findMember("Ana").finesPaid;
+        assert lib.findBook("111").getAvailable() == 1 : "Expected copy restored, but got " + lib.findBook("111").getAvailable();
+        assert lib.findMember("Ana").borrowedCount() == 0 : "Expected no borrowed books, but got " + lib.findMember("Ana").borrowedCount();
+        assert lib.findMember("Ana").getFinesPaid() == 0 : "Expected 0 finesPaid, but got " + lib.findMember("Ana").getFinesPaid();
     }
 
     /**
@@ -239,10 +431,10 @@ public class Library {
      */
     static void testReturnLateStudentStaffAndGuestFines() {
         Library lib = new Library();
-        lib.books.add(new Book("B1", "1", "A", 2020, 3));
-        lib.members.add(new Member("Stu", "student", "s@mail.com"));
-        lib.members.add(new Member("Stf", "staff", "t@mail.com"));
-        lib.members.add(new Member("Gst", "guest", "g@mail.com"));
+        lib.addBook(new Book("B1", "1", "A", 2020, 3));
+        lib.registerMember(new Member("Stu", "student", "s@mail.com"));
+        lib.registerMember(new Member("Stf", "staff", "t@mail.com"));
+        lib.registerMember(new Member("Gst", "guest", "g@mail.com"));
 
         lib.borrow("Stu", "1"); // due day 14
         lib.borrow("Stf", "1"); // due day 30
@@ -256,9 +448,9 @@ public class Library {
         assert stuFine == 20000.0 : "Expected 20000.0 student fine, but got " + stuFine;
         assert stfFine == 2000.0 : "Expected 2000.0 staff fine, but got " + stfFine;
         assert gstFine == 54000.0 : "Expected 54000.0 guest fine, but got " + gstFine;
-        assert lib.findMember("Stu").finesPaid == 20000 : "Expected finesPaid 20000, but got " + lib.findMember("Stu").finesPaid;
-        assert lib.findMember("Stf").finesPaid == 2000 : "Expected finesPaid 2000, but got " + lib.findMember("Stf").finesPaid;
-        assert lib.findMember("Gst").finesPaid == 54000 : "Expected finesPaid 54000, but got " + lib.findMember("Gst").finesPaid;
+        assert lib.findMember("Stu").getFinesPaid() == 20000 : "Expected finesPaid 20000, but got " + lib.findMember("Stu").getFinesPaid();
+        assert lib.findMember("Stf").getFinesPaid() == 2000 : "Expected finesPaid 2000, but got " + lib.findMember("Stf").getFinesPaid();
+        assert lib.findMember("Gst").getFinesPaid() == 54000 : "Expected finesPaid 54000, but got " + lib.findMember("Gst").getFinesPaid();
     }
 
     /**
@@ -266,8 +458,8 @@ public class Library {
      */
     static void testReturnWithNoActiveLoanReturnsZero() {
         Library lib = new Library();
-        lib.books.add(new Book("Refactoring", "111", "Fowler", 2018, 1));
-        lib.members.add(new Member("Ana", "student", "ana@mail.com"));
+        lib.addBook(new Book("Refactoring", "111", "Fowler", 2018, 1));
+        lib.registerMember(new Member("Ana", "student", "ana@mail.com"));
 
         double fineNoLoan = lib.returnBook("Ana", "111");
         assert fineNoLoan == 0.0 : "Expected 0.0, but got " + fineNoLoan;
@@ -276,7 +468,7 @@ public class Library {
         lib.returnBook("Ana", "111");
         double fineDuplicateReturn = lib.returnBook("Ana", "111");
         assert fineDuplicateReturn == 0.0 : "Expected 0.0 on second return, but got " + fineDuplicateReturn;
-        assert lib.findBook("111").available == 1 : "Expected available 1, but got " + lib.findBook("111").available;
+        assert lib.findBook("111").getAvailable() == 1 : "Expected available 1, but got " + lib.findBook("111").getAvailable();
     }
 
     /**
@@ -295,9 +487,9 @@ public class Library {
      */
     static void testLegacyMainScenarioEndToEnd() {
         Library lib = new Library();
-        lib.books.add(new Book("Refactoring", "111", "Fowler", 2018, 2));
-        lib.books.add(new Book("Clean Code", "222", "Martin", 2008, 1));
-        lib.members.add(new Member("Ana", "student", "ana@mail.com"));
+        lib.addBook(new Book("Refactoring", "111", "Fowler", 2018, 2));
+        lib.addBook(new Book("Clean Code", "222", "Martin", 2008, 1));
+        lib.registerMember(new Member("Ana", "student", "ana@mail.com"));
 
         lib.borrow("Ana", "111");
         lib.borrow("Ana", "222");
@@ -305,10 +497,10 @@ public class Library {
         double fine = lib.returnBook("Ana", "111");
 
         assert fine == 6000.0 : "Expected 6000.0, but got " + fine;
-        assert lib.findMember("Ana").borrowed.size() == 1 : "Expected 1 held book, but got " + lib.findMember("Ana").borrowed.size();
-        assert lib.findMember("Ana").finesPaid == 6000 : "Expected 6000 finesPaid, but got " + lib.findMember("Ana").finesPaid;
-        assert lib.findBook("111").available == 2 : "Expected 2 copies of 111, but got " + lib.findBook("111").available;
-        assert lib.findBook("222").available == 0 : "Expected 0 copies of 222, but got " + lib.findBook("222").available;
+        assert lib.findMember("Ana").borrowedCount() == 1 : "Expected 1 held book, but got " + lib.findMember("Ana").borrowedCount();
+        assert lib.findMember("Ana").getFinesPaid() == 6000 : "Expected 6000 finesPaid, but got " + lib.findMember("Ana").getFinesPaid();
+        assert lib.findBook("111").getAvailable() == 2 : "Expected 2 copies of 111, but got " + lib.findBook("111").getAvailable();
+        assert lib.findBook("222").getAvailable() == 0 : "Expected 0 copies of 222, but got " + lib.findBook("222").getAvailable();
     }
 
     /**
