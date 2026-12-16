@@ -12,15 +12,67 @@ class Member {
     List<String> borrowed = new ArrayList<>();
     Member(String name, String type, String email){ this.name=name; this.type=type; this.email=email; }
 }
+/**
+ * Immutable value object representing a discrete library calendar day.
+ * Replaces raw {@code int} day arithmetic so due-date advancement and overdue
+ * clamping live in one domain type rather than scattered across services.
+ */
+final class LibraryDay {
+    private final int dayNumber;
+
+    /**
+     * Creates a day marker at the specified calendar day index.
+     */
+    LibraryDay(int dayNumber) {
+        this.dayNumber = dayNumber;
+    }
+
+    /**
+     * Returns the numeric day index for display and reporting.
+     */
+    int dayNumber() {
+        return dayNumber;
+    }
+
+    /**
+     * Returns a new {@link LibraryDay} advanced by the given number of days.
+     */
+    LibraryDay plusDays(int days) {
+        return new LibraryDay(dayNumber + days);
+    }
+
+    /**
+     * Computes overdue days past {@code dueDate}, clamped at zero so early
+     * returns never generate negative fines.
+     */
+    int daysLateAfter(LibraryDay dueDate) {
+        return Math.max(0, dayNumber - dueDate.dayNumber);
+    }
+
+    /**
+     * Returns true when this day is strictly past {@code other}.
+     */
+    boolean isAfter(LibraryDay other) {
+        return dayNumber > other.dayNumber;
+    }
+}
+
 class Loan {
-    String isbn; String member; int dueDay; boolean returned;
-    Loan(String isbn, String member, int dueDay){ this.isbn=isbn; this.member=member; this.dueDay=dueDay; }
+    String isbn; String member; LibraryDay dueDate; boolean returned;
+    Loan(String isbn, String member, LibraryDay dueDate){ this.isbn=isbn; this.member=member; this.dueDate=dueDate; }
 }
 public class Library {
     List<Book> books = new ArrayList<>();
     List<Member> members = new ArrayList<>();
     List<Loan> loans = new ArrayList<>();
-    int today = 0;
+    LibraryDay currentDay = new LibraryDay(0);
+
+    /**
+     * Advances the library clock to the given day number.
+     */
+    void advanceToDay(int dayNumber) {
+        this.currentDay = new LibraryDay(dayNumber);
+    }
     Book findBook(String isbn){ for (Book b : books) if (b.isbn.equals(isbn)) return b; return null; }
     Member findMember(String name){ for (Member m : members) if (m.name.equals(name)) return m; return null; }
 
@@ -34,8 +86,9 @@ public class Library {
         Book b = findBook(isbn);
         if (b == null || b.available <= 0) { System.out.println("Unavailable: " + isbn); return; }
         b.available--; m.borrowed.add(isbn);
-        loans.add(new Loan(isbn, m.name, today + period));
-        System.out.println(m.name + " borrowed " + b.title + ", due day " + (today + period));
+        LibraryDay dueDate = currentDay.plusDays(period);
+        loans.add(new Loan(isbn, m.name, dueDate));
+        System.out.println(m.name + " borrowed " + b.title + ", due day " + dueDate.dayNumber());
     }
     /**
      * Processes a book return, restores inventory, and delegates fine computation to
@@ -48,7 +101,7 @@ public class Library {
         if (loan == null) { System.out.println("No loan"); return 0; }
         loan.returned = true;
         Book b = findBook(isbn); b.available++; m.borrowed.remove(isbn);
-        int daysLate = today - loan.dueDay; if (daysLate < 0) daysLate = 0;
+        int daysLate = currentDay.daysLateAfter(loan.dueDate);
         double fine = estimateFine(m.type, daysLate);
         m.finesPaid += (int) fine;
         System.out.println(m.name + " returned " + b.title + ", " + daysLate + " late, fine " + fine);
@@ -64,7 +117,7 @@ public class Library {
         else return daysLate * 2000;
     }
     void report() {
-        System.out.println("-- report day " + today + " --");
+        System.out.println("-- report day " + currentDay.dayNumber() + " --");
         for (Member m : members) System.out.println(m.name + " holds " + m.borrowed.size() + ", fines " + m.finesPaid);
     }
     public static void main(String[] a) {
@@ -78,7 +131,7 @@ public class Library {
         lib.members.add(new Member("Ana", "student", "ana@mail.com"));
         lib.borrow("Ana", "111");
         lib.borrow("Ana", "222");
-        lib.today = 20;
+        lib.advanceToDay(20);
         lib.returnBook("Ana", "111");
         lib.report();
         System.out.println("Estimate staff 5 late: " + lib.estimateFine("staff", 5));
@@ -94,14 +147,14 @@ public class Library {
         Library lib = new Library();
         lib.books.add(new Book("Refactoring", "111", "Fowler", 2018, 2));
         lib.members.add(new Member("Ana", "student", "ana@mail.com"));
-        lib.today = 5;
+        lib.advanceToDay(5);
 
         lib.borrow("Ana", "111");
 
         assert lib.findBook("111").available == 1 : "Expected 1 copy left, but got " + lib.findBook("111").available;
         assert lib.findMember("Ana").borrowed.size() == 1 : "Expected 1 borrowed book, but got " + lib.findMember("Ana").borrowed.size();
         assert lib.loans.size() == 1 : "Expected 1 loan, but got " + lib.loans.size();
-        assert lib.loans.get(0).dueDay == 19 : "Expected dueDay 19, but got " + lib.loans.get(0).dueDay;
+        assert lib.loans.get(0).dueDate.dayNumber() == 19 : "Expected dueDay 19, but got " + lib.loans.get(0).dueDate.dayNumber();
     }
 
     /**
@@ -117,7 +170,7 @@ public class Library {
         }
 
         assert lib.findMember("Prof").borrowed.size() == 6 : "Expected 6 borrowed books, but got " + lib.findMember("Prof").borrowed.size();
-        assert lib.loans.get(0).dueDay == 30 : "Expected dueDay 30, but got " + lib.loans.get(0).dueDay;
+        assert lib.loans.get(0).dueDate.dayNumber() == 30 : "Expected dueDay 30, but got " + lib.loans.get(0).dueDate.dayNumber();
     }
 
     /**
@@ -136,7 +189,7 @@ public class Library {
 
         assert lib.findMember("Guest").borrowed.size() == 2 : "Expected limit 2, but got " + lib.findMember("Guest").borrowed.size();
         assert lib.findBook("3").available == 1 : "Expected B3 still available, but got " + lib.findBook("3").available;
-        assert lib.loans.get(0).dueDay == 7 : "Expected dueDay 7, but got " + lib.loans.get(0).dueDay;
+        assert lib.loans.get(0).dueDate.dayNumber() == 7 : "Expected dueDay 7, but got " + lib.loans.get(0).dueDate.dayNumber();
     }
 
     /**
@@ -169,9 +222,9 @@ public class Library {
         lib.borrow("Ana", "111");
         lib.borrow("Ana", "222");
 
-        lib.today = 10;
+        lib.advanceToDay(10);
         double earlyFine = lib.returnBook("Ana", "111");
-        lib.today = 14;
+        lib.advanceToDay(14);
         double exactFine = lib.returnBook("Ana", "222");
 
         assert earlyFine == 0.0 : "Expected 0.0 early fine, but got " + earlyFine;
@@ -195,7 +248,7 @@ public class Library {
         lib.borrow("Stf", "1"); // due day 30
         lib.borrow("Gst", "1"); // due day 7
 
-        lib.today = 34; // Stu 20 late, Stf 4 late, Gst 27 late
+        lib.advanceToDay(34); // Stu 20 late, Stf 4 late, Gst 27 late
         double stuFine = lib.returnBook("Stu", "1");
         double stfFine = lib.returnBook("Stf", "1");
         double gstFine = lib.returnBook("Gst", "1");
@@ -248,7 +301,7 @@ public class Library {
 
         lib.borrow("Ana", "111");
         lib.borrow("Ana", "222");
-        lib.today = 20;
+        lib.advanceToDay(20);
         double fine = lib.returnBook("Ana", "111");
 
         assert fine == 6000.0 : "Expected 6000.0, but got " + fine;
