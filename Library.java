@@ -1,5 +1,80 @@
-// Library - legacy loan + fine system.  javac Library.java && java Library
+// Library - refactored loan + fine system (single-file pure Java).
+// Compile & demo: javac Library.java && java Library
+// Run TDD tests:  javac Library.java && java -ea Library --test
 import java.util.*;
+
+/**
+ * Polymorphic strategy defining lending and fine rules per member category.
+ * Replaces repeated {@code if ("student") / else if ("staff") / else} chains
+ * so adding a new member category requires adding one implementation instead
+ * of editing multiple methods in {@link Library}.
+ */
+interface MemberPolicy {
+    /** Maximum number of books a member under this policy may hold concurrently. */
+    int borrowLimit();
+
+    /** Standard number of days before a newly borrowed book becomes due. */
+    int loanPeriodDays();
+
+    /** Daily overdue fine rate charged per late day. */
+    double dailyFineRate();
+
+    /** Registry mapping member type codes to polymorphic policies with guest fallback. */
+    Map<String, MemberPolicy> REGISTRY = Map.of(
+        "student", new StudentPolicy(),
+        "staff", new StaffPolicy()
+    );
+
+    /** Fallback policy applied to guests and unrecognized member types. */
+    MemberPolicy DEFAULT_POLICY = new GuestPolicy();
+
+    /**
+     * Resolves a member type string to its corresponding {@link MemberPolicy}
+     * without branching conditionals.
+     */
+    static MemberPolicy forType(String memberType) {
+        return memberType == null ? DEFAULT_POLICY : REGISTRY.getOrDefault(memberType, DEFAULT_POLICY);
+    }
+}
+
+/**
+ * Lending and fine rules for student members.
+ */
+final class StudentPolicy implements MemberPolicy {
+    private static final int BORROW_LIMIT = 5;
+    private static final int LOAN_PERIOD_DAYS = 14;
+    private static final double DAILY_FINE_RATE = 1000.0;
+
+    @Override public int borrowLimit() { return BORROW_LIMIT; }
+    @Override public int loanPeriodDays() { return LOAN_PERIOD_DAYS; }
+    @Override public double dailyFineRate() { return DAILY_FINE_RATE; }
+}
+
+/**
+ * Lending and fine rules for staff members.
+ */
+final class StaffPolicy implements MemberPolicy {
+    private static final int BORROW_LIMIT = 20;
+    private static final int LOAN_PERIOD_DAYS = 30;
+    private static final double DAILY_FINE_RATE = 500.0;
+
+    @Override public int borrowLimit() { return BORROW_LIMIT; }
+    @Override public int loanPeriodDays() { return LOAN_PERIOD_DAYS; }
+    @Override public double dailyFineRate() { return DAILY_FINE_RATE; }
+}
+
+/**
+ * Lending and fine rules for guest and default members.
+ */
+final class GuestPolicy implements MemberPolicy {
+    private static final int BORROW_LIMIT = 2;
+    private static final int LOAN_PERIOD_DAYS = 7;
+    private static final double DAILY_FINE_RATE = 2000.0;
+
+    @Override public int borrowLimit() { return BORROW_LIMIT; }
+    @Override public int loanPeriodDays() { return LOAN_PERIOD_DAYS; }
+    @Override public double dailyFineRate() { return DAILY_FINE_RATE; }
+}
 
 /**
  * Represents a catalog book and protects its copy-availability invariant so
@@ -71,16 +146,19 @@ class Book {
 class Member {
     private final String name;
     private final String type;
+    private final MemberPolicy policy;
     private final String email;
     private int finesPaid;
     private final List<String> borrowed = new ArrayList<>();
 
     /**
-     * Creates a library member with zero fines and no active borrows.
+     * Creates a library member and binds its polymorphic {@link MemberPolicy} once
+     * so downstream operations never branch on raw type strings.
      */
     Member(String name, String type, String email) {
         this.name = name;
         this.type = type;
+        this.policy = MemberPolicy.forType(type);
         this.email = email;
     }
 
@@ -89,6 +167,9 @@ class Member {
 
     /** Returns the raw member type string. */
     String getType() { return type; }
+
+    /** Returns the polymorphic lending and fine policy for this member. */
+    MemberPolicy getPolicy() { return policy; }
 
     /** Returns the member's email address. */
     String getEmail() { return email; }
@@ -257,26 +338,24 @@ public class Library {
 
     /**
      * Checks out a book to a member when within borrow limits and stock is available.
+     * Rules are resolved polymorphically via {@link MemberPolicy}.
      */
     void borrow(String memberName, String isbn) {
         Member m = findMember(memberName);
-        int limit; int period;
-        if (m.getType().equals("student")) { limit = 5; period = 14; }
-        else if (m.getType().equals("staff")) { limit = 20; period = 30; }
-        else { limit = 2; period = 7; }
+        MemberPolicy policy = m.getPolicy();
+        int limit = policy.borrowLimit();
         if (m.hasReachedLimit(limit)) { System.out.println(m.getName() + " hit limit " + limit); return; }
         Book b = findBook(isbn);
         if (b == null || !b.isAvailable()) { System.out.println("Unavailable: " + isbn); return; }
         b.checkoutCopy();
         m.recordBorrow(isbn);
-        LibraryDay dueDate = currentDay.plusDays(period);
+        LibraryDay dueDate = currentDay.plusDays(policy.loanPeriodDays());
         loans.add(new Loan(isbn, m.getName(), dueDate));
         System.out.println(m.getName() + " borrowed " + b.getTitle() + ", due day " + dueDate.dayNumber());
     }
 
     /**
-     * Processes a book return, restores inventory, and delegates fine computation to
-     * {@link #estimateFine(String, int)} so daily rates live in a single source of truth.
+     * Processes a book return, restores inventory, and computes fines via the member's policy.
      */
     double returnBook(String memberName, String isbn) {
         Member m = findMember(memberName);
@@ -287,19 +366,18 @@ public class Library {
         b.returnCopy();
         m.recordReturn(isbn);
         int daysLate = loan.daysLateOn(currentDay);
-        double fine = estimateFine(m.getType(), daysLate);
+        double fine = m.getPolicy().dailyFineRate() * daysLate;
         m.recordFine(fine);
         System.out.println(m.getName() + " returned " + b.getTitle() + ", " + daysLate + " late, fine " + fine);
         return fine;
     }
 
     /**
-     * Calculates the overdue fine for a given member type and number of late days.
+     * Calculates the overdue fine for a given member type and number of late days
+     * via polymorphic {@link MemberPolicy} dispatch.
      */
     double estimateFine(String memberType, int daysLate) {
-        if (memberType.equals("student")) return daysLate * 1000;
-        else if (memberType.equals("staff")) return daysLate * 500;
-        else return daysLate * 2000;
+        return MemberPolicy.forType(memberType).dailyFineRate() * daysLate;
     }
 
     /**
