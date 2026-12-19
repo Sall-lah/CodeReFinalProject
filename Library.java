@@ -288,11 +288,75 @@ class Loan {
     }
 }
 
+/**
+ * Encapsulates lending eligibility and due-date calculation rules extracted from
+ * {@link Library} so borrowing policies evolve independently of catalog management.
+ */
+final class LoanPolicy {
+    /**
+     * Returns true when the member still has capacity under their polymorphic borrow limit.
+     */
+    boolean canBorrow(Member member) {
+        return !member.hasReachedLimit(member.getPolicy().borrowLimit());
+    }
+
+    /**
+     * Returns the maximum concurrent borrow limit governing {@code member}.
+     */
+    int borrowLimitFor(Member member) {
+        return member.getPolicy().borrowLimit();
+    }
+
+    /**
+     * Computes the initial due date for a checkout occurring on {@code checkoutDay}.
+     */
+    LibraryDay calculateDueDate(Member member, LibraryDay checkoutDay) {
+        return checkoutDay.plusDays(member.getPolicy().loanPeriodDays());
+    }
+}
+
+/**
+ * Encapsulates overdue fine calculation extracted from {@link Library} so both
+ * returns and quotes share a single fine computation authority.
+ */
+final class FinePolicy {
+    /**
+     * Computes the overdue fine for {@code member} given {@code daysLate}.
+     */
+    double calculateFine(Member member, int daysLate) {
+        return member.getPolicy().dailyFineRate() * daysLate;
+    }
+
+    /**
+     * Estimates an overdue fine from a raw member type code and late-day count.
+     */
+    double estimateFine(String memberType, int daysLate) {
+        return MemberPolicy.forType(memberType).dailyFineRate() * daysLate;
+    }
+}
+
 public class Library {
     private final List<Book> books = new ArrayList<>();
     private final List<Member> members = new ArrayList<>();
     private final List<Loan> loans = new ArrayList<>();
+    private final LoanPolicy loanPolicy;
+    private final FinePolicy finePolicy;
     private LibraryDay currentDay = new LibraryDay(0);
+
+    /**
+     * Creates a library configured with default {@link LoanPolicy} and {@link FinePolicy}.
+     */
+    public Library() {
+        this(new LoanPolicy(), new FinePolicy());
+    }
+
+    /**
+     * Creates a library with injected policies to support substitution and isolated testing.
+     */
+    Library(LoanPolicy loanPolicy, FinePolicy finePolicy) {
+        this.loanPolicy = loanPolicy;
+        this.finePolicy = finePolicy;
+    }
 
     /** Adds a book to the library catalog. */
     void addBook(Book book) { books.add(book); }
@@ -337,25 +401,25 @@ public class Library {
     }
 
     /**
-     * Checks out a book to a member when within borrow limits and stock is available.
-     * Rules are resolved polymorphically via {@link MemberPolicy}.
+     * Checks out a book to a member when permitted by {@link LoanPolicy} and stock is available.
      */
     void borrow(String memberName, String isbn) {
         Member m = findMember(memberName);
-        MemberPolicy policy = m.getPolicy();
-        int limit = policy.borrowLimit();
-        if (m.hasReachedLimit(limit)) { System.out.println(m.getName() + " hit limit " + limit); return; }
+        if (!loanPolicy.canBorrow(m)) {
+            System.out.println(m.getName() + " hit limit " + loanPolicy.borrowLimitFor(m));
+            return;
+        }
         Book b = findBook(isbn);
         if (b == null || !b.isAvailable()) { System.out.println("Unavailable: " + isbn); return; }
         b.checkoutCopy();
         m.recordBorrow(isbn);
-        LibraryDay dueDate = currentDay.plusDays(policy.loanPeriodDays());
+        LibraryDay dueDate = loanPolicy.calculateDueDate(m, currentDay);
         loans.add(new Loan(isbn, m.getName(), dueDate));
         System.out.println(m.getName() + " borrowed " + b.getTitle() + ", due day " + dueDate.dayNumber());
     }
 
     /**
-     * Processes a book return, restores inventory, and computes fines via the member's policy.
+     * Processes a book return, restores inventory, and delegates fine computation to {@link FinePolicy}.
      */
     double returnBook(String memberName, String isbn) {
         Member m = findMember(memberName);
@@ -366,18 +430,17 @@ public class Library {
         b.returnCopy();
         m.recordReturn(isbn);
         int daysLate = loan.daysLateOn(currentDay);
-        double fine = m.getPolicy().dailyFineRate() * daysLate;
+        double fine = finePolicy.calculateFine(m, daysLate);
         m.recordFine(fine);
         System.out.println(m.getName() + " returned " + b.getTitle() + ", " + daysLate + " late, fine " + fine);
         return fine;
     }
 
     /**
-     * Calculates the overdue fine for a given member type and number of late days
-     * via polymorphic {@link MemberPolicy} dispatch.
+     * Estimates the overdue fine for a given member type and number of late days via {@link FinePolicy}.
      */
     double estimateFine(String memberType, int daysLate) {
-        return MemberPolicy.forType(memberType).dailyFineRate() * daysLate;
+        return finePolicy.estimateFine(memberType, daysLate);
     }
 
     /**
