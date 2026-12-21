@@ -341,6 +341,22 @@ final class LoanPolicy {
     }
 
     /**
+     * Evaluates all renewal policy rules (overdue status and per-member-type limit)
+     * in one place so {@link Library#renewBook(String, String)} remains a thin orchestrator.
+     *
+     * @return a human-readable rejection reason, or {@code null} when renewal is permitted
+     */
+    String checkRenewalRejection(Member member, Loan loan, LibraryDay currentDay, String isbn) {
+        if (loan.isOverdueOn(currentDay)) {
+            return "Cannot renew overdue loan: " + isbn;
+        }
+        if (!hasRemainingRenewals(member, loan)) {
+            return member.getName() + " hit renewal limit " + maxRenewalsFor(member);
+        }
+        return null;
+    }
+
+    /**
      * Returns true when {@code member} has remaining renewals under their policy.
      */
     boolean hasRemainingRenewals(Member member, Loan loan) {
@@ -491,8 +507,7 @@ public class Library {
     }
 
     /**
-     * Renews an active, non-overdue loan when permitted by the member's polymorphic
-     * renewal limit in {@link LoanPolicy}.
+     * Renews an active, non-overdue loan when permitted by {@link LoanPolicy}.
      *
      * @return true if the renewal succeeded, false if rejected by policy or missing loan
      */
@@ -503,12 +518,9 @@ public class Library {
             System.out.println("No active loan to renew: " + isbn);
             return false;
         }
-        if (loan.isOverdueOn(currentDay)) {
-            System.out.println("Cannot renew overdue loan: " + isbn);
-            return false;
-        }
-        if (!loanPolicy.hasRemainingRenewals(m, loan)) {
-            System.out.println(m.getName() + " hit renewal limit " + loanPolicy.maxRenewalsFor(m));
+        String rejection = loanPolicy.checkRenewalRejection(m, loan, currentDay, isbn);
+        if (rejection != null) {
+            System.out.println(rejection);
             return false;
         }
         loan.renewBy(loanPolicy.renewalPeriodFor(m));
@@ -542,6 +554,20 @@ public class Library {
         lib.returnBook("Ana", "111");
         lib.report();
         System.out.println("Estimate staff 5 late: " + lib.estimateFine("staff", 5));
+
+        System.out.println("\n-- New Feature Demo: Renewals with a Limit --");
+        Library demo = new Library();
+        demo.addBook(new Book("Design Patterns", "333", "GoF", 1994, 2));
+        demo.registerMember(new Member("Ana", "student", "ana@mail.com"));
+        demo.registerMember(new Member("Guest", "guest", "guest@mail.com"));
+        demo.borrow("Ana", "333");
+        demo.borrow("Guest", "333");
+        demo.advanceToDay(10);
+        demo.renewBook("Ana", "333");   // allowed (1/2), extends due day to 28
+        demo.renewBook("Ana", "333");   // allowed (2/2), extends due day to 42
+        demo.renewBook("Ana", "333");   // rejected: hit limit 2
+        demo.advanceToDay(5);
+        demo.renewBook("Guest", "333"); // rejected: guest limit 0
     }
 
     // ==================== CHARACTERIZATION TEST SUITE (Pure Java assert) ====================
@@ -808,6 +834,24 @@ public class Library {
     }
 
     /**
+     * Verifies renewing on the exact due day succeeds and prevents overdue fines on later return.
+     */
+    static void testRenewOnExactDueDayAvoidsLateFine() {
+        Library lib = new Library();
+        lib.addBook(new Book("Refactoring", "111", "Fowler", 2018, 1));
+        lib.registerMember(new Member("Ana", "student", "ana@mail.com"));
+        lib.borrow("Ana", "111"); // due day 14
+
+        lib.advanceToDay(14); // exact due day -> not overdue yet
+        assert lib.renewBook("Ana", "111") : "Expected renewal on exact due day to succeed";
+        assert lib.getLoans().get(0).getDueDate().dayNumber() == 28 : "Expected dueDay 28, but got " + lib.getLoans().get(0).getDueDate().dayNumber();
+
+        lib.advanceToDay(20);
+        double fine = lib.returnBook("Ana", "111");
+        assert fine == 0.0 : "Expected 0.0 fine after renewal, but got " + fine;
+    }
+
+    /**
      * Runs all pure-Java assert tests. Requires JVM assertions enabled via {@code java -ea Library --test}
      * so failed assertions halt execution rather than silently passing.
      */
@@ -832,6 +876,7 @@ public class Library {
         testGuestCannotRenewLoan(); passed++;
         testOverdueLoanCannotBeRenewed(); passed++;
         testRenewNonExistentOrReturnedLoanFails(); passed++;
+        testRenewOnExactDueDayAvoidsLateFine(); passed++;
         System.out.println("ALL " + passed + " TESTS PASSED!");
     }
 }
