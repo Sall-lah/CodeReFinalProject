@@ -19,6 +19,9 @@ interface MemberPolicy {
     /** Daily overdue fine rate charged per late day. */
     double dailyFineRate();
 
+    /** Maximum number of renewals allowed per loan under this policy. */
+    int maxRenewals();
+
     /** Registry mapping member type codes to polymorphic policies with guest fallback. */
     Map<String, MemberPolicy> REGISTRY = Map.of(
         "student", new StudentPolicy(),
@@ -44,10 +47,12 @@ final class StudentPolicy implements MemberPolicy {
     private static final int BORROW_LIMIT = 5;
     private static final int LOAN_PERIOD_DAYS = 14;
     private static final double DAILY_FINE_RATE = 1000.0;
+    private static final int MAX_RENEWALS = 2;
 
     @Override public int borrowLimit() { return BORROW_LIMIT; }
     @Override public int loanPeriodDays() { return LOAN_PERIOD_DAYS; }
     @Override public double dailyFineRate() { return DAILY_FINE_RATE; }
+    @Override public int maxRenewals() { return MAX_RENEWALS; }
 }
 
 /**
@@ -57,10 +62,12 @@ final class StaffPolicy implements MemberPolicy {
     private static final int BORROW_LIMIT = 20;
     private static final int LOAN_PERIOD_DAYS = 30;
     private static final double DAILY_FINE_RATE = 500.0;
+    private static final int MAX_RENEWALS = 3;
 
     @Override public int borrowLimit() { return BORROW_LIMIT; }
     @Override public int loanPeriodDays() { return LOAN_PERIOD_DAYS; }
     @Override public double dailyFineRate() { return DAILY_FINE_RATE; }
+    @Override public int maxRenewals() { return MAX_RENEWALS; }
 }
 
 /**
@@ -70,10 +77,12 @@ final class GuestPolicy implements MemberPolicy {
     private static final int BORROW_LIMIT = 2;
     private static final int LOAN_PERIOD_DAYS = 7;
     private static final double DAILY_FINE_RATE = 2000.0;
+    private static final int MAX_RENEWALS = 0;
 
     @Override public int borrowLimit() { return BORROW_LIMIT; }
     @Override public int loanPeriodDays() { return LOAN_PERIOD_DAYS; }
     @Override public double dailyFineRate() { return DAILY_FINE_RATE; }
+    @Override public int maxRenewals() { return MAX_RENEWALS; }
 }
 
 /**
@@ -259,6 +268,7 @@ class Loan {
     private final String memberName;
     private LibraryDay dueDate;
     private boolean returned;
+    private int renewalCount;
 
     /**
      * Opens an active loan for {@code memberName} on {@code isbn} due on {@code dueDate}.
@@ -272,6 +282,9 @@ class Loan {
     /** Returns the due date for this loan. */
     LibraryDay getDueDate() { return dueDate; }
 
+    /** Returns the number of times this loan has been renewed. */
+    int getRenewalCount() { return renewalCount; }
+
     /** Returns true when this loan is still active for the given member and ISBN. */
     boolean isActiveFor(String candidateMember, String candidateIsbn) {
         return !returned && isbn.equals(candidateIsbn) && memberName.equals(candidateMember);
@@ -280,6 +293,19 @@ class Loan {
     /** Marks the loan as closed once the book is returned. */
     void markReturned() {
         this.returned = true;
+    }
+
+    /** Returns true when {@code currentDay} is strictly past the loan's due date. */
+    boolean isOverdueOn(LibraryDay currentDay) {
+        return currentDay.isAfter(dueDate);
+    }
+
+    /**
+     * Extends this loan's due date by {@code extraDays} and increments the renewal counter.
+     */
+    void renewBy(int extraDays) {
+        this.dueDate = this.dueDate.plusDays(extraDays);
+        this.renewalCount++;
     }
 
     /** Computes how many days late this loan is on {@code returnDay}. */
@@ -312,6 +338,27 @@ final class LoanPolicy {
      */
     LibraryDay calculateDueDate(Member member, LibraryDay checkoutDay) {
         return checkoutDay.plusDays(member.getPolicy().loanPeriodDays());
+    }
+
+    /**
+     * Returns true when {@code member} has remaining renewals under their policy.
+     */
+    boolean hasRemainingRenewals(Member member, Loan loan) {
+        return loan.getRenewalCount() < member.getPolicy().maxRenewals();
+    }
+
+    /**
+     * Returns the maximum allowed renewals for {@code member}.
+     */
+    int maxRenewalsFor(Member member) {
+        return member.getPolicy().maxRenewals();
+    }
+
+    /**
+     * Returns the number of days added when {@code member} renews an active loan.
+     */
+    int renewalPeriodFor(Member member) {
+        return member.getPolicy().loanPeriodDays();
     }
 }
 
@@ -441,6 +488,33 @@ public class Library {
      */
     double estimateFine(String memberType, int daysLate) {
         return finePolicy.estimateFine(memberType, daysLate);
+    }
+
+    /**
+     * Renews an active, non-overdue loan when permitted by the member's polymorphic
+     * renewal limit in {@link LoanPolicy}.
+     *
+     * @return true if the renewal succeeded, false if rejected by policy or missing loan
+     */
+    boolean renewBook(String memberName, String isbn) {
+        Member m = findMember(memberName);
+        Loan loan = findActiveLoan(memberName, isbn);
+        if (m == null || loan == null) {
+            System.out.println("No active loan to renew: " + isbn);
+            return false;
+        }
+        if (loan.isOverdueOn(currentDay)) {
+            System.out.println("Cannot renew overdue loan: " + isbn);
+            return false;
+        }
+        if (!loanPolicy.hasRemainingRenewals(m, loan)) {
+            System.out.println(m.getName() + " hit renewal limit " + loanPolicy.maxRenewalsFor(m));
+            return false;
+        }
+        loan.renewBy(loanPolicy.renewalPeriodFor(m));
+        System.out.println(m.getName() + " renewed " + isbn + ", new due day " + loan.getDueDate().dayNumber()
+                + " (renewal " + loan.getRenewalCount() + "/" + loanPolicy.maxRenewalsFor(m) + ")");
+        return true;
     }
 
     /**
@@ -644,6 +718,95 @@ public class Library {
         assert lib.findBook("222").getAvailable() == 0 : "Expected 0 copies of 222, but got " + lib.findBook("222").getAvailable();
     }
 
+    // ==================== NEW FEATURE TDD TESTS: RENEWALS WITH A LIMIT ====================
+
+    /**
+     * Verifies a student can renew an active loan up to 2 times (extending by 14 days each time)
+     * and that a 3rd renewal attempt is rejected without changing the due date.
+     */
+    static void testStudentRenewalExtendsDueDateUpToLimit() {
+        Library lib = new Library();
+        lib.addBook(new Book("Refactoring", "111", "Fowler", 2018, 1));
+        lib.registerMember(new Member("Ana", "student", "ana@mail.com"));
+        lib.borrow("Ana", "111"); // due day 14
+
+        lib.advanceToDay(10);
+        boolean first = lib.renewBook("Ana", "111");
+        assert first : "Expected 1st student renewal to succeed";
+        assert lib.getLoans().get(0).getDueDate().dayNumber() == 28 : "Expected dueDay 28, but got " + lib.getLoans().get(0).getDueDate().dayNumber();
+
+        lib.advanceToDay(20);
+        boolean second = lib.renewBook("Ana", "111");
+        assert second : "Expected 2nd student renewal to succeed";
+        assert lib.getLoans().get(0).getDueDate().dayNumber() == 42 : "Expected dueDay 42, but got " + lib.getLoans().get(0).getDueDate().dayNumber();
+
+        boolean third = lib.renewBook("Ana", "111");
+        assert !third : "Expected 3rd student renewal to fail after reaching limit 2";
+        assert lib.getLoans().get(0).getDueDate().dayNumber() == 42 : "Expected dueDay to remain 42, but got " + lib.getLoans().get(0).getDueDate().dayNumber();
+    }
+
+    /**
+     * Verifies staff members can renew up to 3 times (extending by 30 days each) and fail on the 4th.
+     */
+    static void testStaffRenewalAllowsUpToThreeRenewals() {
+        Library lib = new Library();
+        lib.addBook(new Book("Design Patterns", "333", "GoF", 1994, 1));
+        lib.registerMember(new Member("Prof", "staff", "prof@mail.com"));
+        lib.borrow("Prof", "333"); // due day 30
+
+        assert lib.renewBook("Prof", "333") : "Expected staff renewal 1 to succeed";
+        assert lib.renewBook("Prof", "333") : "Expected staff renewal 2 to succeed";
+        assert lib.renewBook("Prof", "333") : "Expected staff renewal 3 to succeed";
+        assert lib.getLoans().get(0).getDueDate().dayNumber() == 120 : "Expected dueDay 120, but got " + lib.getLoans().get(0).getDueDate().dayNumber();
+        assert !lib.renewBook("Prof", "333") : "Expected staff renewal 4 to be rejected";
+    }
+
+    /**
+     * Verifies guest members have a renewal limit of 0 and cannot renew loans.
+     */
+    static void testGuestCannotRenewLoan() {
+        Library lib = new Library();
+        lib.addBook(new Book("Clean Code", "222", "Martin", 2008, 1));
+        lib.registerMember(new Member("Visitor", "guest", "v@mail.com"));
+        lib.borrow("Visitor", "222"); // due day 7
+
+        lib.advanceToDay(3);
+        boolean renewed = lib.renewBook("Visitor", "222");
+        assert !renewed : "Expected guest renewal to be rejected";
+        assert lib.getLoans().get(0).getDueDate().dayNumber() == 7 : "Expected dueDay to stay 7, but got " + lib.getLoans().get(0).getDueDate().dayNumber();
+    }
+
+    /**
+     * Verifies overdue loans cannot be renewed even when the member still has unused renewals.
+     */
+    static void testOverdueLoanCannotBeRenewed() {
+        Library lib = new Library();
+        lib.addBook(new Book("Refactoring", "111", "Fowler", 2018, 1));
+        lib.registerMember(new Member("Ana", "student", "ana@mail.com"));
+        lib.borrow("Ana", "111"); // due day 14
+
+        lib.advanceToDay(15); // 1 day overdue
+        boolean renewed = lib.renewBook("Ana", "111");
+        assert !renewed : "Expected overdue loan renewal to be rejected";
+        assert lib.getLoans().get(0).getDueDate().dayNumber() == 14 : "Expected dueDay to stay 14, but got " + lib.getLoans().get(0).getDueDate().dayNumber();
+    }
+
+    /**
+     * Verifies renewal fails cleanly for unknown members, non-existent loans, and returned loans.
+     */
+    static void testRenewNonExistentOrReturnedLoanFails() {
+        Library lib = new Library();
+        lib.addBook(new Book("Refactoring", "111", "Fowler", 2018, 1));
+        lib.registerMember(new Member("Ana", "student", "ana@mail.com"));
+
+        assert !lib.renewBook("Ghost", "111") : "Expected unknown member renewal to fail";
+        assert !lib.renewBook("Ana", "111") : "Expected unborrowed book renewal to fail";
+
+        lib.borrow("Ana", "111");
+        lib.returnBook("Ana", "111");
+        assert !lib.renewBook("Ana", "111") : "Expected returned loan renewal to fail";
+    }
+
     /**
      * Runs all pure-Java assert tests. Requires JVM assertions enabled via {@code java -ea Library --test}
      * so failed assertions halt execution rather than silently passing.
@@ -664,6 +827,11 @@ public class Library {
         testReturnWithNoActiveLoanReturnsZero(); passed++;
         testEstimateFineByMemberType(); passed++;
         testLegacyMainScenarioEndToEnd(); passed++;
+        testStudentRenewalExtendsDueDateUpToLimit(); passed++;
+        testStaffRenewalAllowsUpToThreeRenewals(); passed++;
+        testGuestCannotRenewLoan(); passed++;
+        testOverdueLoanCannotBeRenewed(); passed++;
+        testRenewNonExistentOrReturnedLoanFails(); passed++;
         System.out.println("ALL " + passed + " TESTS PASSED!");
     }
 }
